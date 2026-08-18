@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from tink_agent import setup_checks
 from tink_agent.menubar import TinkAgentApp
 
 
@@ -56,6 +57,76 @@ def test_set_slot_action_coerces_slot_to_int():
     app = SimpleNamespace(config=cfg, engine=SimpleNamespace(router=router))
     TinkAgentApp.set_slot_action(app, "5", "down")
     assert cfg.slot_actions[5] == "down"
+
+
+def test_start_listening_requests_mic_instead_of_opening_when_undetermined(monkeypatch):
+    requested = []
+    monkeypatch.setattr(setup_checks, "mic_status", lambda: "undetermined")
+    monkeypatch.setattr(
+        setup_checks, "request_mic",
+        lambda callback=None, **kw: requested.append(callback))
+
+    app = SimpleNamespace(
+        capture=None,
+        _awaiting_mic=False,
+        _on_mic_for_capture="cb",
+        _open_capture=lambda: (_ for _ in ()).throw(AssertionError("must not open")),
+    )
+    TinkAgentApp.start_listening(app, None)
+
+    assert app.capture is None
+    assert app._awaiting_mic is True
+    assert requested == ["cb"]
+
+
+def test_start_listening_does_not_reprompt_while_awaiting_mic(monkeypatch):
+    requested = []
+    monkeypatch.setattr(setup_checks, "mic_status", lambda: "undetermined")
+    monkeypatch.setattr(
+        setup_checks, "request_mic",
+        lambda callback=None, **kw: requested.append(callback))
+
+    app = SimpleNamespace(capture=None, _awaiting_mic=True)
+    TinkAgentApp.start_listening(app, None)
+    assert requested == []
+
+
+def test_start_listening_opens_capture_when_authorized(monkeypatch):
+    opened = []
+    monkeypatch.setattr(setup_checks, "mic_status", lambda: "authorized")
+    monkeypatch.setattr(
+        setup_checks, "request_mic",
+        lambda callback=None, **kw: (_ for _ in ()).throw(AssertionError("no prompt")))
+
+    app = SimpleNamespace(
+        capture=None,
+        _awaiting_mic=False,
+        _open_capture=lambda: opened.append(True),
+    )
+    TinkAgentApp.start_listening(app, None)
+    assert opened == [True]
+    assert app._awaiting_mic is False
+
+
+def test_on_mic_for_capture_starts_only_when_granted(monkeypatch):
+    dispatched = []
+    monkeypatch.setattr(
+        "tink_agent.menubar._main_thread_dispatch",
+        lambda fn: dispatched.append(fn))
+
+    app = SimpleNamespace(_awaiting_mic=True, started=[])
+    app.start_listening = lambda _: app.started.append(True)
+
+    TinkAgentApp._on_mic_for_capture(app, False)
+    assert app._awaiting_mic is False
+    assert dispatched == []
+
+    app._awaiting_mic = True
+    TinkAgentApp._on_mic_for_capture(app, True)
+    assert app._awaiting_mic is False
+    assert len(dispatched) == 1
+    dispatched[0]()
+    assert app.started == [True]
 
 
 def test_restore_default_slot_actions_resets_and_updates_router():

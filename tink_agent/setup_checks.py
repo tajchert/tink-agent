@@ -8,12 +8,18 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 from pathlib import Path
 
 from .audio import resolve_device, DeviceNotFound
 
 _MIC_MEDIA_TYPE = "soun"  # AVMediaTypeAudio four-char code
 _MIC_STATUS = {0: "undetermined", 1: "restricted", 2: "denied", 3: "authorized"}
+
+# PyObjC does not retain the completion-handler callable. Keep a reference so
+# it is still alive when the user answers the TCC dialog.
+_pending_mic_callbacks: list = []
+_mic_meta_registered = False
 
 
 def mic_status(query_fn=None) -> str:
@@ -25,12 +31,97 @@ def mic_status(query_fn=None) -> str:
     return _MIC_STATUS.get(int(query_fn()), "undetermined")
 
 
-def request_mic(callback=None, request_fn=None) -> None:
-    """Trigger the OS microphone-permission prompt (no-op if already decided)."""
-    if request_fn is None:
-        import Quartz
-        request_fn = Quartz.AVCaptureDevice.requestAccessForMediaType_completionHandler_
-    request_fn(_MIC_MEDIA_TYPE, callback or (lambda granted: None))
+def should_defer_audio_start(mic: str) -> bool:
+    """True when opening the input stream would block AppKit on the TCC dialog.
+
+    PortAudio / CoreAudio wait on the calling thread until the user answers
+    the first-run microphone prompt. The LaunchAgent starts capture from a
+    rumps.Timer (main thread), so that wait freezes the menu-bar app.
+    """
+    return mic == "undetermined"
+
+
+def _register_mic_request_metadata() -> None:
+    """Teach PyObjC that the TCC completion handler takes a BOOL.
+
+    Homebrew / LaunchAgent python ships Cocoa + Quartz, not
+    pyobjc-framework-AVFoundation. Without this signature,
+    requestAccessForMediaType:completionHandler: can block the caller until
+    TCC finishes — on the AppKit thread that is a hard UI freeze.
+    """
+    global _mic_meta_registered
+    if _mic_meta_registered:
+        return
+    try:
+        import AVFoundation  # official selector metadata when the wheel is present
+        _mic_meta_registered = True
+        return
+    except ImportError:
+        pass
+    try:
+        import objc
+        objc.loadBundle(
+            "AVFoundation",
+            bundle_path=objc.pathForFramework(
+                "/System/Library/Frameworks/AVFoundation.framework"),
+            module_globals={},
+        )
+        objc.registerMetaDataForSelector(
+            b"AVCaptureDevice",
+            b"requestAccessForMediaType:completionHandler:",
+            {
+                "arguments": {
+                    3: {
+                        "callable": {
+                            "retval": {"type": b"v"},
+                            "arguments": {
+                                0: {"type": b"^v"},
+                                1: {"type": b"Z"},
+                            },
+                        }
+                    }
+                }
+            },
+        )
+    except Exception:  # noqa: BLE001 — best-effort; the off-thread call is the backstop
+        pass
+    _mic_meta_registered = True
+
+
+def _os_request_mic(media_type, callback) -> None:
+    _register_mic_request_metadata()
+    import Quartz
+    Quartz.AVCaptureDevice.requestAccessForMediaType_completionHandler_(
+        media_type, callback)
+
+
+def _spawn_mic_request(fn) -> None:
+    threading.Thread(target=fn, name="tink-request-mic", daemon=True).start()
+
+
+def request_mic(callback=None, request_fn=None, spawn_fn=None) -> None:
+    """Trigger the OS microphone-permission prompt (no-op if already decided).
+
+    The real OS call runs off the AppKit thread. Tests inject request_fn and
+    stay synchronous.
+    """
+    cb = callback or (lambda granted: None)
+    if request_fn is not None:
+        request_fn(_MIC_MEDIA_TYPE, cb)
+        return
+
+    _pending_mic_callbacks.append(cb)
+
+    def _done(granted):
+        try:
+            cb(bool(granted))
+        finally:
+            try:
+                _pending_mic_callbacks.remove(cb)
+            except ValueError:
+                pass
+
+    (spawn_fn or _spawn_mic_request)(lambda: _os_request_mic(_MIC_MEDIA_TYPE, _done))
 
 
 def accessibility_trusted(query_fn=None) -> bool:
