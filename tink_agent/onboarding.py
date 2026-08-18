@@ -223,8 +223,21 @@ class OnboardingController(NSObject):
 
     @objc.python_method
     def _grant(self):
-        setup_checks.request_mic()
-        setup_checks.request_accessibility()
+        # Mic first (off the AppKit thread — see setup_checks.request_mic).
+        # Accessibility is a second system prompt; stacking it on the same
+        # click freezes the LaunchAgent app behind the TCC dialog.
+        setup_checks.request_mic(callback=self._after_mic_prompt)
+
+    @objc.python_method
+    def _after_mic_prompt(self, granted):
+        from PyObjCTools import AppHelper
+
+        def _main():
+            setup_checks.request_accessibility()
+            if granted:
+                self.app.start_listening(None)
+
+        AppHelper.callAfter(_main)
 
     @objc.python_method
     def _copy(self):

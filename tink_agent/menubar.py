@@ -11,7 +11,7 @@ from .transcribe import Transcriber, resolve_stt
 from .actions import ActionRouter
 from .engine import Engine
 from .activity_log import ActivityLogger, DEFAULT_LOG
-from . import launchagent
+from . import launchagent, setup_checks
 
 _REPO = Path(__file__).resolve().parent.parent
 _ASSETS = _REPO / "assets"
@@ -67,6 +67,7 @@ class TinkAgentApp(rumps.App):
         # Start audio AFTER the run loop is up (opening the mic can block/prompt;
         # doing it in __init__ would delay run() and the status item appearing).
         self._autostart_done = False
+        self._awaiting_mic = False
         self._timer = rumps.Timer(self._tick, 0.2)
         self._timer.start()
 
@@ -270,6 +271,30 @@ class TinkAgentApp(rumps.App):
     def start_listening(self, _):
         if self.capture and self.capture.is_running:
             return
+        # Opening PortAudio while TCC is still "undetermined" blocks this
+        # thread until the user answers. The LaunchAgent starts capture from
+        # a rumps.Timer, so that wait freezes the whole UI. Ask first, then
+        # open the stream once macOS has a decision.
+        try:
+            pending = setup_checks.should_defer_audio_start(setup_checks.mic_status())
+        except Exception:  # noqa: BLE001 — if we cannot query, try to open
+            pending = False
+        if pending:
+            if getattr(self, "_awaiting_mic", False):
+                return
+            self._awaiting_mic = True
+            setup_checks.request_mic(callback=self._on_mic_for_capture)
+            return
+        self._awaiting_mic = False
+        self._open_capture()
+
+    def _on_mic_for_capture(self, granted):
+        self._awaiting_mic = False
+        if not granted:
+            return
+        _main_thread_dispatch(lambda: self.start_listening(None))
+
+    def _open_capture(self):
         try:
             self.capture = AudioCapture(
                 self.config.device_name, self.config.sample_rate,

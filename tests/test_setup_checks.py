@@ -21,6 +21,50 @@ def test_request_mic_invokes_request_fn():
     assert calls == [("soun", "cb")]
 
 
+def test_should_defer_audio_start_only_when_undetermined():
+    assert setup_checks.should_defer_audio_start("undetermined") is True
+    assert setup_checks.should_defer_audio_start("authorized") is False
+    assert setup_checks.should_defer_audio_start("denied") is False
+    assert setup_checks.should_defer_audio_start("restricted") is False
+
+
+def test_request_mic_os_path_runs_via_spawn(monkeypatch):
+    seen = []
+
+    def fake_os(media_type, callback):
+        seen.append(media_type)
+        callback(True)
+
+    spawned = []
+    monkeypatch.setattr(setup_checks, "_os_request_mic", fake_os)
+    setup_checks.request_mic(
+        callback=lambda granted: None,
+        spawn_fn=lambda fn: spawned.append(fn) or fn(),
+    )
+    assert spawned  # not called on this stack without spawn_fn
+    assert seen == ["soun"]
+
+
+def test_request_mic_keeps_callback_alive_until_os_finishes(monkeypatch):
+    setup_checks._pending_mic_callbacks.clear()
+    released = []
+
+    def fake_os(media_type, callback):
+        released.append(list(setup_checks._pending_mic_callbacks))
+        callback(True)
+        released.append(list(setup_checks._pending_mic_callbacks))
+
+    monkeypatch.setattr(setup_checks, "_os_request_mic", fake_os)
+    called = []
+    setup_checks.request_mic(
+        callback=lambda granted: called.append(granted),
+        spawn_fn=lambda fn: fn(),
+    )
+    assert called == [True]
+    assert len(released[0]) == 1   # retained while OS prompt is outstanding
+    assert released[1] == []       # dropped after the completion handler
+
+
 def test_request_accessibility_invokes_prompt_fn():
     calls = []
     setup_checks.request_accessibility(prompt_fn=lambda: calls.append(1))
