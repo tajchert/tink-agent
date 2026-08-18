@@ -15,3 +15,13 @@ def test_ting_config_is_valid_json_with_two_clean_presets():
         effects = [e["effect"] for e in p["list"]]
         assert effects == ["SAMPLE"], f"pos {pos} must be SAMPLE-only, got {effects}"
         assert p["list"][0]["pitch"] == expected_pitch
+
+
+def test_sample_file_paths_match_what_copy_writes_to_tingdisk_root():
+    # Firmware plays TINGDISK/1.wav..4.wav. config.json must use those names;
+    # the wavs themselves are stored under ting-config/samples/ in the repo.
+    cfg = json.loads(CFG.read_text())
+    files = [s["file"] for s in cfg["samples"]]
+    assert files == ["1.wav", "2.wav", "3.wav", "4.wav"]
+    for name in files:
+        assert (CFG.parent / "samples" / name).is_file(), name

@@ -27,6 +27,7 @@ def test_request_accessibility_invokes_prompt_fn():
     assert calls == [1]
 
 
+import json
 from pathlib import Path
 
 from tink_agent.config import Config
@@ -60,8 +61,11 @@ def test_copy_then_files_match(tmp_path):
     assert setup_checks.files_match(REPO, tingdisk) is False
     setup_checks.copy_device_config(REPO, tingdisk)
     assert (tingdisk / "config.json").exists()
-    assert (tingdisk / "samples" / "1.wav").exists()
-    assert (tingdisk / "samples" / "4.wav").exists()
+    assert (tingdisk / "1.wav").exists()
+    assert (tingdisk / "4.wav").exists()
+    cfg = json.loads((tingdisk / "config.json").read_text())
+    for entry in cfg["samples"]:
+        assert (tingdisk / entry["file"]).is_file()
     assert setup_checks.files_match(REPO, tingdisk) is True
 
 

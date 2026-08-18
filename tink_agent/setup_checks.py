@@ -78,13 +78,18 @@ def device_config_sources(repo_root):
 
 
 def _dest_for(src, repo_root, tingdisk):
-    rel = Path(src).relative_to(Path(repo_root) / "ting-config")
+    src = Path(src)
+    # Cue tones live in ting-config/samples/ but the firmware plays
+    # TINGDISK/1.wav..4.wav (same names the official guide uses).
+    if src.name in _SAMPLE_NAMES:
+        return Path(tingdisk) / src.name
+    rel = src.relative_to(Path(repo_root) / "ting-config")
     return Path(tingdisk) / rel
 
 
 def copy_device_config(repo_root, tingdisk) -> None:
-    """Copy config + samples onto TINK (creates samples/)."""
-    (Path(tingdisk) / "samples").mkdir(parents=True, exist_ok=True)
+    """Copy config + 1.wav..4.wav onto the TINGDISK root."""
+    Path(tingdisk).mkdir(parents=True, exist_ok=True)
     for src in device_config_sources(repo_root):
         shutil.copy2(str(src), str(_dest_for(src, repo_root, tingdisk)))
 
