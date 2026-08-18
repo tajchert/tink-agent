@@ -36,6 +36,10 @@ class OnboardingController(NSObject):
         self.app = app
         self._timer = None
         self._armed_at = None
+        # files_match requires TINGDISK to be mounted. Official setup ejects
+        # the volume and power-cycles before verify, so remember a successful
+        # match for the rest of this window.
+        self._files_ok = False
         self._build()
         return self
 
@@ -197,6 +201,9 @@ class OnboardingController(NSObject):
         self._rebuild_devices()
 
         files = mounted and setup_checks.files_match(_REPO, setup_checks.tingdisk_path())
+        if files:
+            self._files_ok = True
+        files = files or self._files_ok
         self.cards[2]["row"].set_state("done" if files else ("active" if ok2 else "pending"))
         self.cards[2]["row"].set_subtitle(
             "Config + samples on TINK. Power-cycle the mic to load them."
@@ -219,7 +226,8 @@ class OnboardingController(NSObject):
         if self.cards[3]["btn"] is not None:
             self.cards[3]["btn"].setHidden_(not (audio_ok and not heard))
 
-        self.btn_continue.setEnabled_(ok1 and ok2 and files and heard)
+        # Audio must still be up; TINGDISK may already have been ejected.
+        self.btn_continue.setEnabled_(ok1 and audio_ok and files and heard)
 
     @objc.python_method
     def _grant(self):

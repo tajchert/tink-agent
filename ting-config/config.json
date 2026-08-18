@@ -1,10 +1,10 @@
 {
   "name": "AGENT CUES",
   "samples": [
-    { "pos": 0, "file": "1.wav", "playmode": "oneshot" },
-    { "pos": 1, "file": "2.wav", "playmode": "oneshot" },
-    { "pos": 2, "file": "3.wav", "playmode": "oneshot" },
-    { "pos": 3, "file": "4.wav", "playmode": "oneshot" }
+    { "pos": 0, "file": "samples/1.wav", "playmode": "oneshot" },
+    { "pos": 1, "file": "samples/2.wav", "playmode": "oneshot" },
+    { "pos": 2, "file": "samples/3.wav", "playmode": "oneshot" },
+    { "pos": 3, "file": "samples/4.wav", "playmode": "oneshot" }
   ],
   "presets": [
     {
