@@ -54,12 +54,45 @@ def request_accessibility(prompt_fn=None) -> None:
 _SAMPLE_NAMES = ("1.wav", "2.wav", "3.wav", "4.wav")
 
 
-def tingdisk_path(volumes="/Volumes", name="TINGDISK") -> str:
-    return os.path.join(volumes, name)
+# The EP-2350 is sold under two names, Ting and FX MIC, with matching disk names.
+# Same firmware and config.json schema; only the volume name differs.
+SUPPORTED_MICS = {"TINGDISK": "Ting", "FX MIC DISK": "FX MIC"}
+_DEFAULT_DISK = "TINGDISK"
+
+# Button colours differ between the two: the slot-select and play buttons are
+# green/white on a Ting and white/gray on an FX MIC. The mode button is orange on both.
+BUTTON_NAMES = {
+    "Ting":   {"mode": "orange", "select": "green", "play": "white"},
+    "FX MIC": {"mode": "orange", "select": "white", "play": "gray"},
+}
+
+
+def button_names(model: str | None) -> dict:
+    """Button colour names for the unit's sold-under name; Ting's when unknown."""
+    return BUTTON_NAMES.get(model or "", BUTTON_NAMES["Ting"])
+
+
+def mounted_disk(volumes="/Volumes", exists_fn=os.path.isdir) -> str | None:
+    """Volume name of the first supported mic disk that is mounted, else None."""
+    return next((n for n in SUPPORTED_MICS if exists_fn(os.path.join(volumes, n))), None)
+
+
+def mic_model(volumes="/Volumes", exists_fn=os.path.isdir) -> str | None:
+    """Name the mounted EP-2350 was sold under ("Ting" / "FX MIC"), else None."""
+    disk = mounted_disk(volumes, exists_fn)
+    return SUPPORTED_MICS[disk] if disk else None
+
+
+def tingdisk_path(volumes="/Volumes", name=None, exists_fn=os.path.isdir) -> str:
+    """Mic volume path: the explicit name, else the mounted mic disk, else TINGDISK."""
+    disk = name or mounted_disk(volumes, exists_fn) or _DEFAULT_DISK
+    return os.path.join(volumes, disk)
 
 
 def is_tingdisk_mounted(path=None, exists_fn=os.path.isdir) -> bool:
-    return bool(exists_fn(path or tingdisk_path()))
+    if path:
+        return bool(exists_fn(path))
+    return mounted_disk(exists_fn=exists_fn) is not None
 
 
 def audio_present(config, resolve_fn=None) -> bool:
@@ -72,25 +105,27 @@ def audio_present(config, resolve_fn=None) -> bool:
 
 
 def device_config_sources(repo_root):
-    """Repo-side files to copy onto TINK: config.json + samples/1..4.wav."""
+    """Repo-side files to copy onto the mic disk: config.json + 1..4.wav."""
     base = Path(repo_root) / "ting-config"
     return [base / "config.json"] + [base / "samples" / n for n in _SAMPLE_NAMES]
 
 
 def _dest_for(src, repo_root, tingdisk):
-    rel = Path(src).relative_to(Path(repo_root) / "ting-config")
-    return Path(tingdisk) / rel
+    # Everything lands at the disk root. config.json names the samples as
+    # "1.wav".."4.wav" with no directory, and the firmware also treats root-level
+    # 1.wav..4.wav as overrides of the factory samples even without a config.
+    return Path(tingdisk) / Path(src).name
 
 
 def copy_device_config(repo_root, tingdisk) -> None:
-    """Copy config + samples onto TINK (creates samples/)."""
-    (Path(tingdisk) / "samples").mkdir(parents=True, exist_ok=True)
+    """Copy config + samples onto the mic disk root."""
+    Path(tingdisk).mkdir(parents=True, exist_ok=True)
     for src in device_config_sources(repo_root):
         shutil.copy2(str(src), str(_dest_for(src, repo_root, tingdisk)))
 
 
 def files_match(repo_root, tingdisk) -> bool:
-    """True if every source exists on TINK with a matching byte size."""
+    """True if every source exists on the mic disk with a matching byte size."""
     for src in device_config_sources(repo_root):
         dst = _dest_for(src, repo_root, tingdisk)
         if not dst.exists() or dst.stat().st_size != src.stat().st_size:
